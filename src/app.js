@@ -137,29 +137,36 @@ class PuppyApp {
   }
 
   async loadAssets() {
+    this.setHint('正在呼唤毛毛过来…');
     try {
-      const bust = `?t=${Date.now()}`;
-      const [front, happy] = await Promise.all([
-        this.loadImage(`./assets/processed/puppy_front.png${bust}`),
-        this.loadImage(`./assets/processed/puppy_happy.png${bust}`)
-      ]);
-      this.assets = { front, happy };
+      // Load main front photo first so Maomao appears immediately on mobile!
+      const front = await this.loadImage('./assets/processed/puppy_front.png?v=4');
+      this.assets = { front, happy: null };
       this.loaded = true;
+      this.setHint('轻抚毛毛的头顶或脸颊，它会回应你');
       this.resize();
       window.addEventListener('resize', () => this.resize());
+      window.addEventListener('orientationchange', () => setTimeout(() => this.resize(), 180));
       this.lastTs = performance.now();
       requestAnimationFrame((ts) => this.loop(ts));
+
+      // Preload happy smile photo in background without blocking initial render
+      this.loadImage('./assets/processed/puppy_happy.png?v=4')
+        .then((happy) => { this.assets.happy = happy; })
+        .catch(() => {});
     } catch (err) {
       console.error('Failed to load puppy assets:', err);
-      this.hintText.textContent = '图片资源加载失败，请通过本地服务打开页面';
+      this.setHint('毛毛图片加载慢或失败，请刷新重试');
     }
   }
 
   resize() {
     const rect = this.canvas.getBoundingClientRect();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.canvas.width = Math.max(1, Math.round(rect.width * dpr));
-    this.canvas.height = Math.max(1, Math.round(rect.height * dpr));
+    const w = rect.width > 40 ? rect.width : Math.min(window.innerWidth - 20, 660);
+    const h = rect.height > 40 ? rect.height : Math.max(260, window.innerHeight - 210);
+    this.canvas.width = Math.max(1, Math.round(w * dpr));
+    this.canvas.height = Math.max(1, Math.round(h * dpr));
   }
 
   clientToPhoto(clientX, clientY) {
@@ -794,7 +801,7 @@ class PuppyApp {
       ctx.restore();
     }
 
-    if (happyB > 0.01) {
+    if (happyB > 0.01 && this.assets.happy) {
       this.meshes.happy.deform((x, y) => this.deformHappy(x, y, state));
       ctx.save();
       ctx.globalAlpha = happyB;
