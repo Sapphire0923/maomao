@@ -72,6 +72,11 @@ class PuppyApp {
 
     this.happyBlendVal = 0;
     this.audioCtx = null;
+    this.barkBuffer = null;
+    this.barkRawBytes = null;
+    this.barkAudioEl = new Audio('./assets/audio/maomao_bark.mp3');
+    this.barkAudioEl.preload = 'auto';
+    this.preloadBarkAudio();
     this.springs = {
       headTilt: new Spring(0, 74, 12),
       headNodY: new Spring(0, 88, 12.5),
@@ -196,115 +201,48 @@ class PuppyApp {
     setTimeout(() => el.remove(), 1000);
   }
 
-  // Synthesize a warm, organic small-dog "woof" using a glottal pulse + breathy aspiration model
-  // (avoids robotic sawtooth/synth buzz via natural pitch jitter, vowel sweep, low-pass warmth & room tail)
-  playSmallPuppyBark(pitchShift = 1.0) {
+  async preloadBarkAudio() {
+    try {
+      const res = await fetch('./assets/audio/maomao_bark.mp3');
+      if (res.ok) {
+        this.barkRawBytes = await res.arrayBuffer();
+      }
+    } catch {
+      // Fallback to HTMLAudioElement
+    }
+  }
+
+  // Play real small-dog double bark recording (slightly pitch-tuned for a small white spitz/pom)
+  async playRealPuppyDoubleBark() {
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return;
-      if (!this.audioCtx) this.audioCtx = new AC();
-      if (this.audioCtx.state === 'suspended') this.audioCtx.resume();
-
-      const ctx = this.audioCtx;
-      const sr = ctx.sampleRate;
-      const dur = 0.24; // includes short natural room tail
-      const len = Math.floor(sr * dur);
-      const buf = ctx.createBuffer(1, len, sr);
-      const out = buf.getChannelData(0);
-
-      // Two simple biquad states for smooth vocal-tract formants (low Q = warm & non-metallic)
-      let f1y1 = 0, f1y2 = 0, f1x1 = 0, f1x2 = 0;
-      let f2y1 = 0, f2y2 = 0, f2x1 = 0, f2x2 = 0;
-      let lp = 0;
-      let phase = 0;
-      let pink = 0;
-      let jitterSmooth = 0;
-
-      const voiceDur = 0.145;
-
-      for (let i = 0; i < len; i++) {
-        const t = i / sr;
-        const u = t / voiceDur;
-
-        let sample = 0;
-        if (u < 1.0) {
-          // Natural bark amplitude envelope: soft "w-" onset, lively peak, organic breathy decay
-          const attack = smoothstep(0.0, 0.16, u);
-          const decay = Math.pow(1 - smoothstep(0.28, 1.0, u), 1.45);
-          const env = attack * decay;
-
-          // Natural pitch arc for a small white spitz/pom (~330 -> 500 -> 265 Hz) with organic jitter
-          const baseF0 = (u < 0.28)
-            ? (330 + (505 - 330) * smoothstep(0.0, 0.28, u))
-            : (505 - (505 - 260) * smoothstep(0.28, 1.0, u));
-
-          jitterSmooth = jitterSmooth * 0.92 + (Math.random() * 2 - 1) * 0.08;
-          const f0 = baseF0 * pitchShift * (1 + jitterSmooth * 0.045);
-
-          phase += f0 / sr;
-          if (phase >= 1) phase -= 1;
-
-          // Rosenberg-like soft glottal pulse (smooth rounded vocal fold wave, zero harsh sawtooth edge)
-          let glottal = 0;
-          const openQ = 0.62;
-          if (phase < openQ) {
-            const p = phase / openQ;
-            glottal = 0.5 * (1 - Math.cos(Math.PI * p)) - 0.35;
-          } else if (phase < openQ + 0.18) {
-            const p = (phase - openQ) / 0.18;
-            glottal = 0.65 * Math.cos(Math.PI * 0.5 * p) - 0.35;
-          } else {
-            glottal = -0.35;
-          }
-          // Add subtle second vocal-cord sub-harmonic for furry throat texture
-          glottal += 0.22 * Math.sin(phase * Math.PI * 2 + 0.4);
-
-          // Warm pink-ish breath / throat turbulence noise (stronger on "w-" onset and "-h" tail)
-          const white = Math.random() * 2 - 1;
-          pink = pink * 0.78 + white * 0.22;
-          const breathMix = 0.42 + 0.35 * (1 - smoothstep(0.0, 0.25, u)) + 0.25 * smoothstep(0.65, 1.0, u);
-          const raw = (glottal * (1 + jitterSmooth * 0.18) + pink * breathMix * 1.15) * env;
-
-          // Formant 1 ("w-a-o" mouth opening sweep: 540 -> 980 -> 480 Hz, warm low Q = 1.45)
-          const fc1 = ((u < 0.32)
-            ? (540 + 440 * smoothstep(0.0, 0.32, u))
-            : (980 - 500 * smoothstep(0.32, 1.0, u))) * Math.sqrt(pitchShift);
-          const w1 = 2 * Math.PI * fc1 / sr;
-          const a1 = Math.sin(w1) / (2 * 1.45);
-          const b0_1 = a1, b2_1 = -a1, a0_1 = 1 + a1, a1_1 = -2 * Math.cos(w1), a2_1 = 1 - a1;
-          const y1 = (b0_1 * raw + b2_1 * f1x2 - a1_1 * f1y1 - a2_1 * f1y2) / a0_1;
-          f1x2 = f1x1; f1x1 = raw; f1y2 = f1y1; f1y1 = y1;
-
-          // Formant 2 (soft throat warmth ~1550 -> 1150 Hz, gentle Q = 1.6)
-          const fc2 = (1550 - 420 * u) * Math.sqrt(pitchShift);
-          const w2 = 2 * Math.PI * fc2 / sr;
-          const a2 = Math.sin(w2) / (2 * 1.6);
-          const b0_2 = a2, b2_2 = -a2, a0_2 = 1 + a2, a1_2 = -2 * Math.cos(w2), a2_2 = 1 - a2;
-          const y2 = (b0_2 * raw + b2_2 * f2x2 - a1_2 * f2y1 - a2_2 * f2y2) / a0_2;
-          f2x2 = f2x1; f2x1 = raw; f2y2 = f2y1; f2y1 = y2;
-
-          // Blend formants + a little chest fundamental & roll off harsh highs
-          const mixed = y1 * 1.45 + y2 * 0.55 + raw * 0.16;
-          const lpCut = 0.24 - 0.12 * u; // smooth high-frequency rolloff
-          lp += (mixed - lp) * lpCut;
-          sample = Math.tanh(lp * 2.1) * 0.52;
+      if (AC && this.barkRawBytes) {
+        if (!this.audioCtx) this.audioCtx = new AC();
+        if (this.audioCtx.state === 'suspended') await this.audioCtx.resume();
+        if (!this.barkBuffer) {
+          this.barkBuffer = await this.audioCtx.decodeAudioData(this.barkRawBytes.slice(0));
         }
-
-        // Subtle indoor room reflection (natural short echo at ~14ms & ~29ms)
-        const d1 = Math.floor(sr * 0.014);
-        const d2 = Math.floor(sr * 0.029);
-        if (i >= d1) sample += out[i - d1] * 0.18;
-        if (i >= d2) sample += out[i - d2] * 0.10;
-
-        out[i] = sample;
+        const src = this.audioCtx.createBufferSource();
+        src.buffer = this.barkBuffer;
+        // 1.24x raises the clean real recording into a bright, cute small white fluffy dog voice
+        src.playbackRate.value = 1.24;
+        const gain = this.audioCtx.createGain();
+        gain.gain.value = 0.88;
+        src.connect(gain);
+        gain.connect(this.audioCtx.destination);
+        src.start(0);
+        return;
       }
-
-      const src = ctx.createBufferSource();
-      src.buffer = buf;
-      src.connect(ctx.destination);
-      src.start();
     } catch {
-      // Ignore audio errors on restricted environments
+      // Fallback below
+    }
+    try {
+      this.barkAudioEl.currentTime = 0;
+      this.barkAudioEl.playbackRate = 1.24;
+      this.barkAudioEl.volume = 0.88;
+      this.barkAudioEl.play();
+    } catch {
+      // Ignore autoplay errors
     }
   }
 
@@ -478,37 +416,35 @@ class PuppyApp {
 
     if (action === 'bark') {
       if (this.isHappyView) this.setHappyView(false);
-      this.flashButton(btn, 1050);
+      this.flashButton(btn, 1300);
       this.setHint('毛毛清脆地冲你叫了两声：汪！汪！');
       (this.modeTimers.barkSeq || []).forEach((id) => clearTimeout(id));
       const seq = [];
 
-      const triggerOneBark = (pitch, label, ox, oy) => {
-        this.playSmallPuppyBark(pitch);
+      // Play the real double-bark audio clip right away
+      this.playRealPuppyDoubleBark();
+
+      const animateOneBark = (label, ox, oy) => {
         this.spawnBarkBubble(label, ox, oy);
         this.springs.headNodY.velocity -= 185;
-        this.springs.leanScale.velocity += 0.38;
+        this.springs.leanScale.velocity += 0.36;
         this.springs.leftEar.velocity += 10.5;
         this.springs.rightEar.velocity += 10.5;
         this.springs.barkOpen.target = 1.0;
         seq.push(setTimeout(() => {
           this.springs.barkOpen.target = 0;
-        }, 125));
+        }, 145));
       };
 
-      // First crisp bark
-      triggerOneBark(1.0, '汪！', 22, -8);
-
-      // Second playful slightly higher bark
-      seq.push(setTimeout(() => {
-        triggerOneBark(1.12, '汪！', 52, -28);
-      }, 250));
+      // Sync with the two real barks in maomao_bark.mp3 (at 1.24x playbackRate)
+      seq.push(setTimeout(() => animateOneBark('汪！', 14, -6), 140));
+      seq.push(setTimeout(() => animateOneBark('汪！', 44, -26), 620));
 
       seq.push(setTimeout(() => {
         if (!this.isPetting && !this.isHappyView) {
           this.setHint('轻抚毛毛的头顶或脸颊，它会回应你');
         }
-      }, 1350));
+      }, 1500));
 
       this.modeTimers.barkSeq = seq;
     }
