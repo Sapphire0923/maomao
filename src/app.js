@@ -212,7 +212,7 @@ class PuppyApp {
     }
   }
 
-  // Play real small-dog double bark recording (slightly pitch-tuned for a small white spitz/pom)
+  // Play real small-dog double bark recording tuned bright, crisp & cheerful
   async playRealPuppyDoubleBark() {
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
@@ -224,11 +224,25 @@ class PuppyApp {
         }
         const src = this.audioCtx.createBufferSource();
         src.buffer = this.barkBuffer;
-        // 1.24x raises the clean real recording into a bright, cute small white fluffy dog voice
-        src.playbackRate.value = 1.24;
+        // 1.38x makes the real double bark crisp, bright & cheerfully upbeat
+        src.playbackRate.value = 1.38;
+
+        // Light EQ: cut boxy lows (<220Hz) and gently brighten highs (>2.2kHz) for crispness
+        const hp = this.audioCtx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.value = 220;
+
+        const bright = this.audioCtx.createBiquadFilter();
+        bright.type = 'highshelf';
+        bright.frequency.value = 2200;
+        bright.gain.value = 3.8;
+
         const gain = this.audioCtx.createGain();
-        gain.gain.value = 0.88;
-        src.connect(gain);
+        gain.gain.value = 0.92;
+
+        src.connect(hp);
+        hp.connect(bright);
+        bright.connect(gain);
         gain.connect(this.audioCtx.destination);
         src.start(0);
         return;
@@ -238,8 +252,8 @@ class PuppyApp {
     }
     try {
       this.barkAudioEl.currentTime = 0;
-      this.barkAudioEl.playbackRate = 1.24;
-      this.barkAudioEl.volume = 0.88;
+      this.barkAudioEl.playbackRate = 1.38;
+      this.barkAudioEl.volume = 0.92;
       this.barkAudioEl.play();
     } catch {
       // Ignore autoplay errors
@@ -436,15 +450,19 @@ class PuppyApp {
         }, 145));
       };
 
-      // Sync with the two real barks in maomao_bark.mp3 (at 1.24x playbackRate)
-      seq.push(setTimeout(() => animateOneBark('汪！', 14, -6), 140));
-      seq.push(setTimeout(() => animateOneBark('汪！', 44, -26), 620));
+      // Sync with the two cheerful barks in maomao_bark.mp3 (at 1.38x playbackRate)
+      this.springs.squint.target = 0.46; // subtle happy eyes & smile corners while barking
+      seq.push(setTimeout(() => animateOneBark('汪！', 14, -6), 125));
+      seq.push(setTimeout(() => animateOneBark('汪！', 44, -26), 555));
 
       seq.push(setTimeout(() => {
-        if (!this.isPetting && !this.isHappyView) {
-          this.setHint('轻抚毛毛的头顶或脸颊，它会回应你');
+        if (!this.isPetting) {
+          this.springs.squint.target = 0;
+          if (!this.isHappyView) {
+            this.setHint('轻抚毛毛的头顶或脸颊，它会回应你');
+          }
         }
-      }, 1500));
+      }, 1280));
 
       this.modeTimers.barkSeq = seq;
     }
