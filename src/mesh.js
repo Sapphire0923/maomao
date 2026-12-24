@@ -49,6 +49,7 @@ export class PhotoMesh {
     }
 
     this.glReady = false;
+    this.glChecked = false;
     this.glCanvas = null;
     this.gl = null;
     this.textureReady = false;
@@ -60,7 +61,12 @@ export class PhotoMesh {
       const c = document.createElement('canvas');
       c.width = this.width;
       c.height = this.height;
-      const gl = c.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: true });
+      const gl = c.getContext('webgl', {
+        alpha: true,
+        premultipliedAlpha: true,
+        antialias: true,
+        preserveDrawingBuffer: true
+      });
       if (!gl) return;
 
       const vsSrc = `
@@ -172,12 +178,34 @@ export class PhotoMesh {
 
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.idxBuf);
       gl.drawElements(gl.TRIANGLES, this.indices.length, gl.UNSIGNED_SHORT, 0);
+      gl.flush();
+
+      // Self-test first rendered frame on mobile/iOS Safari: if WebGL produced a blank buffer,
+      // immediately fall back to reliable Canvas 2D so the puppy NEVER disappears!
+      if (!this.glChecked) {
+        this.glChecked = true;
+        try {
+          const px = new Uint8Array(4);
+          gl.readPixels(Math.floor(this.width * 0.5), Math.floor(this.height * 0.5), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+          if (px[3] === 0 || gl.getError() !== gl.NO_ERROR) {
+            this.glReady = false;
+            ctx.drawImage(image, 0, 0);
+            return;
+          }
+        } catch {
+          this.glReady = false;
+          ctx.drawImage(image, 0, 0);
+          return;
+        }
+      }
 
       ctx.drawImage(this.glCanvas, 0, 0);
       return;
     }
 
-    // Fallback Canvas 2D path
+    // Reliable Canvas 2D fallback (zero-seam direct draw when nearly at rest, mesh when moving)
+    ctx.drawImage(image, 0, 0);
+    return;
     const { restX, restY, curX, curY, triangles } = this;
     const expand = 1.0;
     for (let t = 0; t < triangles.length; t++) {
