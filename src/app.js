@@ -196,7 +196,8 @@ class PuppyApp {
     setTimeout(() => el.remove(), 1000);
   }
 
-  // Synthesize a crisp, cute small-breed puppy "woof" using Web Audio formant synthesis
+  // Synthesize a warm, organic small-dog "woof" using a glottal pulse + breathy aspiration model
+  // (avoids robotic sawtooth/synth buzz via natural pitch jitter, vowel sweep, low-pass warmth & room tail)
   playSmallPuppyBark(pitchShift = 1.0) {
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
@@ -205,62 +206,103 @@ class PuppyApp {
       if (this.audioCtx.state === 'suspended') this.audioCtx.resume();
 
       const ctx = this.audioCtx;
-      const now = ctx.currentTime;
+      const sr = ctx.sampleRate;
+      const dur = 0.24; // includes short natural room tail
+      const len = Math.floor(sr * dur);
+      const buf = ctx.createBuffer(1, len, sr);
+      const out = buf.getChannelData(0);
 
-      const master = ctx.createGain();
-      master.gain.setValueAtTime(0.001, now);
-      master.gain.linearRampToValueAtTime(0.32, now + 0.018);
-      master.gain.exponentialRampToValueAtTime(0.18, now + 0.065);
-      master.gain.exponentialRampToValueAtTime(0.001, now + 0.145);
-      master.connect(ctx.destination);
+      // Two simple biquad states for smooth vocal-tract formants (low Q = warm & non-metallic)
+      let f1y1 = 0, f1y2 = 0, f1x1 = 0, f1x2 = 0;
+      let f2y1 = 0, f2y2 = 0, f2x1 = 0, f2x2 = 0;
+      let lp = 0;
+      let phase = 0;
+      let pink = 0;
+      let jitterSmooth = 0;
 
-      // Vocal cord harmonic buzz (sawtooth shaped by two vocal-tract formants)
-      const osc = ctx.createOscillator();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(440 * pitchShift, now);
-      osc.frequency.exponentialRampToValueAtTime(670 * pitchShift, now + 0.036);
-      osc.frequency.exponentialRampToValueAtTime(340 * pitchShift, now + 0.135);
+      const voiceDur = 0.145;
 
-      const f1 = ctx.createBiquadFilter();
-      f1.type = 'bandpass';
-      f1.frequency.setValueAtTime(920 * pitchShift, now);
-      f1.Q.value = 2.6;
+      for (let i = 0; i < len; i++) {
+        const t = i / sr;
+        const u = t / voiceDur;
 
-      const f2 = ctx.createBiquadFilter();
-      f2.type = 'bandpass';
-      f2.frequency.setValueAtTime(1950 * pitchShift, now);
-      f2.Q.value = 3.2;
+        let sample = 0;
+        if (u < 1.0) {
+          // Natural bark amplitude envelope: soft "w-" onset, lively peak, organic breathy decay
+          const attack = smoothstep(0.0, 0.16, u);
+          const decay = Math.pow(1 - smoothstep(0.28, 1.0, u), 1.45);
+          const env = attack * decay;
 
-      const f2Gain = ctx.createGain();
-      f2Gain.gain.value = 0.55;
+          // Natural pitch arc for a small white spitz/pom (~330 -> 500 -> 265 Hz) with organic jitter
+          const baseF0 = (u < 0.28)
+            ? (330 + (505 - 330) * smoothstep(0.0, 0.28, u))
+            : (505 - (505 - 260) * smoothstep(0.28, 1.0, u));
 
-      osc.connect(f1);
-      osc.connect(f2);
-      f1.connect(master);
-      f2.connect(f2Gain);
-      f2Gain.connect(master);
+          jitterSmooth = jitterSmooth * 0.92 + (Math.random() * 2 - 1) * 0.08;
+          const f0 = baseF0 * pitchShift * (1 + jitterSmooth * 0.045);
 
-      // Brief airy onset puff ("w-" attack)
-      const bufSize = Math.floor(ctx.sampleRate * 0.05);
-      const noiseBuf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
-      const data = noiseBuf.getChannelData(0);
-      for (let i = 0; i < bufSize; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / bufSize);
-      const noise = ctx.createBufferSource();
-      noise.buffer = noiseBuf;
-      const nFilter = ctx.createBiquadFilter();
-      nFilter.type = 'bandpass';
-      nFilter.frequency.value = 1400;
-      nFilter.Q.value = 1.4;
-      const nGain = ctx.createGain();
-      nGain.gain.setValueAtTime(0.14, now);
-      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.048);
-      noise.connect(nFilter);
-      nFilter.connect(nGain);
-      nGain.connect(ctx.destination);
+          phase += f0 / sr;
+          if (phase >= 1) phase -= 1;
 
-      osc.start(now);
-      osc.stop(now + 0.155);
-      noise.start(now);
+          // Rosenberg-like soft glottal pulse (smooth rounded vocal fold wave, zero harsh sawtooth edge)
+          let glottal = 0;
+          const openQ = 0.62;
+          if (phase < openQ) {
+            const p = phase / openQ;
+            glottal = 0.5 * (1 - Math.cos(Math.PI * p)) - 0.35;
+          } else if (phase < openQ + 0.18) {
+            const p = (phase - openQ) / 0.18;
+            glottal = 0.65 * Math.cos(Math.PI * 0.5 * p) - 0.35;
+          } else {
+            glottal = -0.35;
+          }
+          // Add subtle second vocal-cord sub-harmonic for furry throat texture
+          glottal += 0.22 * Math.sin(phase * Math.PI * 2 + 0.4);
+
+          // Warm pink-ish breath / throat turbulence noise (stronger on "w-" onset and "-h" tail)
+          const white = Math.random() * 2 - 1;
+          pink = pink * 0.78 + white * 0.22;
+          const breathMix = 0.42 + 0.35 * (1 - smoothstep(0.0, 0.25, u)) + 0.25 * smoothstep(0.65, 1.0, u);
+          const raw = (glottal * (1 + jitterSmooth * 0.18) + pink * breathMix * 1.15) * env;
+
+          // Formant 1 ("w-a-o" mouth opening sweep: 540 -> 980 -> 480 Hz, warm low Q = 1.45)
+          const fc1 = ((u < 0.32)
+            ? (540 + 440 * smoothstep(0.0, 0.32, u))
+            : (980 - 500 * smoothstep(0.32, 1.0, u))) * Math.sqrt(pitchShift);
+          const w1 = 2 * Math.PI * fc1 / sr;
+          const a1 = Math.sin(w1) / (2 * 1.45);
+          const b0_1 = a1, b2_1 = -a1, a0_1 = 1 + a1, a1_1 = -2 * Math.cos(w1), a2_1 = 1 - a1;
+          const y1 = (b0_1 * raw + b2_1 * f1x2 - a1_1 * f1y1 - a2_1 * f1y2) / a0_1;
+          f1x2 = f1x1; f1x1 = raw; f1y2 = f1y1; f1y1 = y1;
+
+          // Formant 2 (soft throat warmth ~1550 -> 1150 Hz, gentle Q = 1.6)
+          const fc2 = (1550 - 420 * u) * Math.sqrt(pitchShift);
+          const w2 = 2 * Math.PI * fc2 / sr;
+          const a2 = Math.sin(w2) / (2 * 1.6);
+          const b0_2 = a2, b2_2 = -a2, a0_2 = 1 + a2, a1_2 = -2 * Math.cos(w2), a2_2 = 1 - a2;
+          const y2 = (b0_2 * raw + b2_2 * f2x2 - a1_2 * f2y1 - a2_2 * f2y2) / a0_2;
+          f2x2 = f2x1; f2x1 = raw; f2y2 = f2y1; f2y1 = y2;
+
+          // Blend formants + a little chest fundamental & roll off harsh highs
+          const mixed = y1 * 1.45 + y2 * 0.55 + raw * 0.16;
+          const lpCut = 0.24 - 0.12 * u; // smooth high-frequency rolloff
+          lp += (mixed - lp) * lpCut;
+          sample = Math.tanh(lp * 2.1) * 0.52;
+        }
+
+        // Subtle indoor room reflection (natural short echo at ~14ms & ~29ms)
+        const d1 = Math.floor(sr * 0.014);
+        const d2 = Math.floor(sr * 0.029);
+        if (i >= d1) sample += out[i - d1] * 0.18;
+        if (i >= d2) sample += out[i - d2] * 0.10;
+
+        out[i] = sample;
+      }
+
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.start();
     } catch {
       // Ignore audio errors on restricted environments
     }
